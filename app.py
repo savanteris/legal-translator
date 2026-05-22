@@ -4,12 +4,15 @@ from google.genai import types
 from pypdf import PdfReader
 from docx import Document
 from PIL import Image
-import io
+
+# --- KONFIGURACJA BEZPIECZEŃSTWA (LIMIT ZNAKÓW) ---
+# 30 000 znaków to około 15-20 stron standardowego tekstu - idealnie do testów
+MAX_CHARACTERS = 30000
 
 # 1. Konfiguracja wyglądu strony
 st.set_page_config(page_title="Legalny Tłumacz Gemini", page_icon="⚖️", layout="centered")
 
-st.title("⚖️ Tłumacz Języka Prawniczego (Gemini Edycja)")
+st.title("⚖️ Tłumacz Języka Prawniczego")
 st.subheader("Wgraj dokument lub wklej tekst, aby przełożyć go na ludzki język")
 
 # --- SEKCJA WEJŚCIOWA: Wybór metody dostarczenia tekstu ---
@@ -50,7 +53,7 @@ if input_method == "Wgraj plik (PDF, Word, JPG, PNG)":
                     # Otwieramy obraz i zachowujemy bezpośrednio jako obiekt PIL
                     uploaded_image = Image.open(uploaded_file)
                     st.image(uploaded_image, caption="Podgląd wgranego zdjęcia", use_container_width=True)
-                    st.success("Pomyślnie wgrano zdjęcie!")
+                    st.success("Pomyślnie wgrano zdjęcie! (Zdjęcia są przetwarzane bezpośrednio przez AI i nie podlegają tekstowemu limitowi znaków)")
 
                 # Podgląd tekstu (dla PDF/Word)
                 if legal_text:
@@ -67,6 +70,18 @@ else:
         placeholder="Np. paragraf z umowy..."
     )
 
+# --- WALIDACJA LIMITU ZNAKÓW ---
+is_text_too_long = False
+if legal_text.strip():
+    current_length = len(legal_text)
+    if current_length > MAX_CHARACTERS:
+        st.error(f"❌ Wykryto za długi tekst! Zawiera {current_length:,} znaków, a maksymalny limit dla wersji testowej wynosi {MAX_CHARACTERS:,} znaków.")
+        st.info("💡 Porada: Spróbuj podzielić dokument na mniejsze części i wgrywać je partiami.")
+        is_text_too_long = True
+    else:
+        # Wizualny licznik znaków dla użytkownika
+        st.caption(f"📊 Wielkość dokumentu: **{current_length:,}** z **{MAX_CHARACTERS:,}** dopuszczalnych znaków.")
+
 # --- SEKCJA KONFIGURACJI AI ---
 st.markdown("### 2. Ustawienia tłumaczenia")
 target_audience = st.selectbox(
@@ -75,16 +90,15 @@ target_audience = st.selectbox(
 )
 
 # --- URUCHOMIENIE ANALIZY ---
-if st.button("Rozpocznij analizę", type="primary"):
+# Przycisk staje się nieaktywny (disabled), jeśli tekst przekracza limit
+if st.button("Rozpocznij analizę", type="primary", disabled=is_text_too_long):
     if not legal_text.strip() and uploaded_image is None:
         st.warning("Nie znaleziono żadnej zawartości do analizy. Wgraj plik lub wklej tekst!")
     else:
         with st.spinner("Google Gemini analizuje Twój dokument..."):
             try:
-                # Inicjalizacja klienta Google GenAI przy użyciu klucza z secrets.toml
                 client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
                 
-                # Przygotowanie instrukcji systemowych
                 system_instruction = (
                     "Jesteś genialnym, polskim tłumaczem języka prawniczego na język potoczny. "
                     "Twoim zadaniem jest wyjaśnić trudne terminy prawne, ukryte haczyki i konsekwencje tekstu "
@@ -98,7 +112,6 @@ if st.button("Rozpocznij analizę", type="primary"):
                 elif target_audience == "Streszczenie w punktach":
                     system_instruction += " Przedstaw kluczowe prawa, obowiązki i terminy zawarte w tekście w zwięzłych punktach."
 
-                # Konstruowanie zapytania (obsługuje tekst lub bezpośrednio obiekt obrazu)
                 contents = []
                 if uploaded_image:
                     contents.append(uploaded_image)
@@ -106,7 +119,6 @@ if st.button("Rozpocznij analizę", type="primary"):
                 else:
                     contents.append(legal_text)
 
-                # Wywołanie modelu Gemini 2.5 Flash z instrukcjami systemowymi za pomocą nowej biblioteki
                 response = client.models.generate_content(
                     model='gemini-2.5-flash',
                     contents=contents,
@@ -115,10 +127,9 @@ if st.button("Rozpocznij analizę", type="primary"):
                     ),
                 )
                 
-                # Wyświetlenie profesjonalnego wyniku
                 st.success("Analiza zakończona sukcesem!")
                 st.markdown("### Wynik tłumaczenia:")
                 st.info(response.text)
                 
             except Exception as e:
-                st.error(f"Błąd podczas komunikacji z Gemini API: {e}\n\nUpewnij się, że poprawnie zapisałeś klucz w pliku .streamlit/secrets.toml jako GEMINI_API_KEY")
+                st.error(f"Błąd podczas komunikacji z Gemini API: {e}")
